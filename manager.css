@@ -64,3 +64,15 @@ main { padding: 8px 32px 64px; }
 .swatches { display: flex; gap: 8px; padding: 8px; }
 .swatch { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--group); cursor: pointer; }
 .menu .swatch[aria-pressed=true], .menu .swatch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* Sorting */
+#sorting { position: absolute; left: 32px; display: flex; align-items: center; gap: 8px; }
+#sort, #direction { height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--card); color: inherit; font: inherit; cursor: pointer; }
+#direction { white-space: nowrap; }
+#sort:focus-visible, #direction:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#direction[hidden], .grip[hidden] { display: none; }
+@media (max-width: 960px) {
+  header { flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+  #sorting, #count { position: static; }
+  #q { order: -1; width: 100%; }
+}

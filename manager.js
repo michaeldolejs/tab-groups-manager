@@ -12,6 +12,30 @@ const self = await chrome.tabs.getCurrent();
 // Opened next to a grouped tab, the manager can land inside that group.
 if (self.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) await chrome.tabs.ungroup(self.id).catch(() => {});
 
+// Sorting, remembered between openings.
+const sort = document.getElementById('sort');
+const direction = document.getElementById('direction');
+let down = localStorage.getItem('down') !== 'false';
+sort.value = localStorage.getItem('sort') ?? 'own';
+if (!sort.value) sort.value = 'own';
+function showSorting() {
+  const [text, label] = sort.value === 'name'
+    ? (down ? ['↓', 'Z to A'] : ['↑', 'A to Z'])
+    : (down ? ['↓', 'Newest first'] : ['↑', 'Oldest first']);
+  direction.textContent = `${text} ${label}`;
+  direction.title = 'Reverse the order';
+  direction.hidden = sort.value === 'own';
+  localStorage.setItem('sort', sort.value);
+  localStorage.setItem('down', down);
+}
+sort.addEventListener('change', () => {
+  down = sort.value !== 'name';   // newest first, but names from A
+  showSorting();
+  render();
+});
+direction.addEventListener('click', () => { down = !down; showSorting(); render(); });
+showSorting();
+
 let cards = [];        // visible groups in order
 let selected = null;   // key of the selected group
 let timer;
@@ -64,7 +88,7 @@ async function render() {
   const groups = new Map((await chrome.tabGroups.query({})).map(g => [g.id, g]));
   const tabs = (await chrome.tabs.query({})).filter(t => !(t.url || t.pendingUrl || '').startsWith(PAGE));
   const words = plain(q.value).split(/\s+/).filter(Boolean);
-  const view = await board.draw(tabs, groups, words);
+  const view = await board.draw(tabs, groups, words, { by: sort.value, down });
   if (mine !== version || board.busy()) return;   // a newer render has started
   cards = view.cards;
   main.replaceChildren(...view.out);
@@ -81,7 +105,7 @@ function move(step) {
 
 q.addEventListener('input', () => { selected = null; render(); });
 addEventListener('keydown', e => {
-  if (e.isComposing || document.querySelector(':popover-open')) return;
+  if (e.isComposing || e.target === sort || document.querySelector(':popover-open')) return;
   if (e.key === 'Escape') {
     e.preventDefault();
     if (q.value) { q.value = ''; selected = null; render(); } else leave();

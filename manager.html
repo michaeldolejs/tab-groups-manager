@@ -5,6 +5,15 @@
 <link rel="icon" href="icon-48.png">
 <link rel="stylesheet" href="manager.css">
 <header>
+  <div id="sorting">
+    <select id="sort" aria-label="Sort groups">
+      <option value="own">My order</option>
+      <option value="used">Last used</option>
+      <option value="created">Created</option>
+      <option value="name">Name</option>
+    </select>
+    <button id="direction" type="button"></button>
+  </div>
   <input id="q" type="search" placeholder="Search groups and tabs" aria-label="Search groups and tabs" autofocus autocomplete="off" spellcheck="false">
   <span id="count" role="status"></span>
 </header>

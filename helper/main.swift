@@ -4,8 +4,8 @@
 // the profile that asked, and only answers this extension.
 import AppKit
 
-struct Tab { let group: String, position: Int, url: String, title: String }
-struct Group { let guid: String, title: String, color: Int }
+struct Tab { let group: String, position: Int, url: String, title: String, changed: Int }
+struct Group { let guid: String, title: String, color: Int, created: Int, used: Int }
 let colors = ["grey", "grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
 
 /// Protobuf fields by number: numbers for varints, bytes for everything nested.
@@ -25,22 +25,28 @@ func fields(_ data: Bytes) throws -> (numbers: [Int: Int], bytes: [Int: Bytes]) 
 }
 func text(_ b: Bytes?) -> String { String(decoding: b ?? [], as: UTF8.self) }
 
+/// Chrome counts microseconds since 1601, JavaScript milliseconds since 1970.
+func milliseconds(_ time: Int) -> Int { time > 0 ? time / 1000 - 11_644_473_600_000 : 0 }
+
 func savedGroups(_ profile: URL) throws -> [[String: Any]] {
   var groups: [(Int, Group)] = [], tabs: [Tab] = []
   let entries = try LevelDB.read(profile.appendingPathComponent("Sync Data/LevelDB"), prefix: "saved_tab_group-dt-")
   for value in entries.values {
-    guard let item = try? fields(value).bytes[2], let f = try? fields(item) else { continue }
+    guard let entry = try? fields(value), let item = entry.bytes[2], let f = try? fields(item) else { continue }
+    let changed = f.numbers[3] ?? 0
     if let raw = f.bytes[4], let g = try? fields(raw) {
       let color = g.numbers[3] ?? 0
-      groups.append((g.numbers[1] ?? .max, Group(guid: text(f.bytes[1]), title: text(g.bytes[2]), color: colors.indices.contains(color) ? color : 0)))
+      groups.append((g.numbers[1] ?? .max, Group(guid: text(f.bytes[1]), title: text(g.bytes[2]), color: colors.indices.contains(color) ? color : 0,
+        created: f.numbers[2] ?? 0, used: max(changed, entry.bytes[3].flatMap { try? fields($0).numbers[4] } ?? 0))))
     } else if let raw = f.bytes[5], let t = try? fields(raw) {
-      tabs.append(Tab(group: text(t.bytes[1]), position: t.numbers[2] ?? .max, url: text(t.bytes[3]), title: text(t.bytes[4])))
+      tabs.append(Tab(group: text(t.bytes[1]), position: t.numbers[2] ?? .max, url: text(t.bytes[3]), title: text(t.bytes[4]), changed: changed))
     }
   }
   let byGroup = Dictionary(grouping: tabs, by: \.group)
   return groups.sorted { ($0.0, $0.1.guid) < ($1.0, $1.1.guid) }.map { _, g in
     let own = (byGroup[g.guid] ?? []).sorted { ($0.position, $0.url) < ($1.position, $1.url) }
-    return ["guid": g.guid, "title": g.title, "color": colors[g.color], "tabs": own.map { ["url": $0.url, "title": $0.title] }]
+    let used = own.map(\.changed).reduce(g.used, max)
+    return ["guid": g.guid, "created": milliseconds(g.created), "used": milliseconds(used), "title": g.title, "color": colors[g.color], "tabs": own.map { ["url": $0.url, "title": $0.title] }]
   }
 }
 

@@ -3,6 +3,13 @@ import { el, plain, icon, tabCount } from './ui.js';
 import { allGroups, edit, openPages, closeGroup, status } from './saved.js';
 
 const COLORS = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
+// Sort values; groups without one go last in either direction.
+const SORT = {
+  name: e => e.title && plain(e.title),
+  created: e => e.created,
+  used: e => e.used
+};
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const urlOf = t => t.url || t.pendingUrl || '';
 
 export function createBoard({ self, go, refresh, tell }) {
@@ -164,7 +171,7 @@ export function createBoard({ self, go, refresh, tell }) {
     return node;
   }
 
-  function groupRow(e, tabs, forceOpen) {
+  function groupRow(e, tabs, forceOpen, by) {
     const show = forceOpen || expanded.has(e.key);
     const toggle = button('toggle', show ? '▾' : '▸', show ? 'Hide tabs' : 'Show tabs', () => {
       if (!expanded.delete(e.key)) expanded.add(e.key);
@@ -174,7 +181,10 @@ export function createBoard({ self, go, refresh, tell }) {
     const dot = button('dot', '', 'Change color', () => pickColor(e, dot));
     const grip = el('span', 'grip', '⠿');
     grip.title = 'Drag to move';
+    grip.hidden = by !== 'own';   // moving makes sense only in the user's own order
+    const date = (by === 'created' || by === 'used') && e[by];
     const head = el('div', 'head', grip, toggle, dot, nameField(e),
+      ...(date ? [el('span', 'number', day.format(date))] : []),
       el('span', 'number', `${tabCount(e.tabs.length)}${e.open ? ', open' : ''}`));
     if (e.open && !e.incognito) head.append(button('action', 'Close', 'Close the tabs and keep the group', () => move(() => closeGroup(e))));
     head.append(
@@ -192,7 +202,7 @@ export function createBoard({ self, go, refresh, tell }) {
     // Redrawing now would throw away what the user is doing.
     busy: () => menuOpen || !!drag || !!document.activeElement?.closest?.('.rename'),
 
-    async draw(all, groups, words) {
+    async draw(all, groups, words, { by, down }) {
       const strip = [...all].sort((a, b) =>
         (b.windowId === self.windowId) - (a.windowId === self.windowId) || a.windowId - b.windowId || a.index - b.index);
       const open = [...new Set(strip.map(t => t.groupId))].filter(id => groups.has(id)).map(id => {
@@ -200,6 +210,7 @@ export function createBoard({ self, go, refresh, tell }) {
         const tabs = strip.filter(t => t.groupId === id);
         return {
           open: true, id, windowId: g.windowId, title: g.title || '', color: g.color, incognito: tabs[0].incognito,
+          used: Math.max(...tabs.map(t => t.lastAccessed ?? 0)),
           tabs: tabs.map(t => ({ id: t.id, windowId: t.windowId, index: t.index, url: urlOf(t), title: t.title || '' }))
         };
       });
@@ -212,6 +223,14 @@ export function createBoard({ self, go, refresh, tell }) {
       const order = new Map((await loadOrder()).map((k, i) => [k, i]));
       const place = e => order.get(e.key) ?? Infinity;
       list.sort((a, b) => place(a) === place(b) ? 0 : place(a) - place(b));
+      const value = SORT[by];
+      if (value) {
+        list.sort((a, b) => {
+          const x = value(a), y = value(b);
+          if (!x || !y) return !x - !y;
+          return (x < y ? -1 : x > y ? 1 : 0) * (down ? -1 : 1);
+        });
+      }
       entries = list;
 
       const cards = [];
@@ -220,12 +239,15 @@ export function createBoard({ self, go, refresh, tell }) {
         if (words.length && !hits.length) continue;
         // A search that matched the group's name does not need its tabs unfolded.
         const byName = words.every(w => plain(e.title).includes(w));
-        cards.push({ key: e.key, open: () => act(() => openGroup(e)), node: groupRow(e, hits, words.length > 0 && !byName) });
+        cards.push({ key: e.key, open: () => act(() => openGroup(e)), node: groupRow(e, hits, words.length > 0 && !byName, by) });
       }
       const out = cards.length ? [el('div', 'list', ...cards.map(c => c.node))] : [];
       const { state, error } = status();
       if (state === 'missing') out.push(el('p', 'hint', 'Only open groups are listed. To see all of them, run Install.command from the extension folder once on this Mac, then open this page again.'));
       if (state === 'error') out.push(el('p', 'hint', `Only open groups are listed. ${error}`));
+      if (state === 'ok' && by === 'created' && list.length && !list.some(e => e.created)) {
+        out.push(el('p', 'hint', 'To sort by creation date, run Install.command from the extension folder again. It updates Tab Groups Helper.'));
+      }
       if (!cards.length && state !== 'loading') out.unshift(el('p', 'empty', words.length ? 'No groups match your search.' : 'You have no tab groups.'));
       return { out, cards, summary: `${list.length} ${list.length === 1 ? 'group' : 'groups'}` };
     }

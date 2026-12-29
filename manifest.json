@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tab Groups Manager",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "See and manage all your tab groups in one place.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA27UiV7J+sdPCQ4Y6S27SE8JI+wNNsS2QA9IddT7zo3Vc8Q7LOTpKvS/J6RV95vwzUWC1wehio8LKxK1WgjlcpU9aRdWQuM7ygFRsGmnSWBmigphffO7cYlkZQoYySYf4FJuDD9LHZv0taQI/25Zs5sHqvQgfT2NSvvi8k7U7qImVDJUXHWBRV/Rt4dIwMKZYHEymBoFlsT2AJyu1qPCAOc6TJdvwvtWvV67R3CZFfhQdE6rj0ht9Xri9tVQSAT+bZ0x5jTucABqExZkO4j0jYqrY2fSXo/AtfWpp3ivDoy5alqsSTaJwx7FPfnCVMbmefDPriNpqZxDsLuqVEWmyuwIDAQAB",
   "minimum_chrome_version": "116",

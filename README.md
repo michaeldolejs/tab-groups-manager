@@ -8,6 +8,7 @@ A Chrome extension that shows all your tab groups in one place and lets you mana
 - One list of all your groups: the open ones from every window and the ones Chrome has saved.
 - Open a group, close it and keep it, or delete it with all its tabs. Delete can be undone right away.
 - Drag a group by its handle to move it. Click its name to rename it, or the dot to change its color.
+- Sort by your own order, last used, created or name, in either direction.
 - The arrow shows the tabs. Remove some, or drag them to another group.
 - Start typing to search groups and pages. Up and down select a group, `Enter` opens it, `Esc` goes back.
 
@@ -55,6 +56,8 @@ Remove the extension at `chrome://extensions`, then delete Tab Groups Helper fro
 ## Good to know
 
 Chrome does not let extensions see closed saved groups. The helper reads them from Chrome's data on this Mac: only saved tab groups, only from the profile that asks, and it never changes anything. Nothing is sent anywhere. The storage format is internal to Chrome, so a Chrome update may break the list of closed groups; everything else keeps working.
+
+"Last used" is the last visit for open groups and the last change Chrome recorded for closed ones.
 
 Extensions cannot open, change or delete a saved group while it is closed. Changes to closed groups are therefore kept in this extension: opening such a group creates a copy with your changes, and a deleted one disappears from this list. Chrome's own list of saved groups keeps the original until you delete it there. Deleting an open group removes it from Chrome too.
 

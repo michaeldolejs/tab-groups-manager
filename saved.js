@@ -50,7 +50,13 @@ export async function edit(guid, change) {
 // One list of everything: open groups plus the saved ones that are not open.
 // Chrome gives no shared id, so open groups are paired with saved ones by their
 // pages and name, best match first.
+// Dates: open groups take the creation date of their saved pair. A reopened copy
+// inherits the date of its original: by group id while it is open (ids last until
+// Chrome quits) and by its saved id for good.
 export async function allGroups(open) {
+  const { created = {} } = await chrome.storage.local.get('created');
+  const { copies = {} } = await chrome.storage.session.get('copies');
+  let inherited = false;
   const edits = await allEdits();
   const editOf = g => edits[g.guid]?.base === signature(g) ? edits[g.guid] : {};
   const pairs = [];
@@ -69,13 +75,20 @@ export async function allGroups(open) {
     if (usedOpen.has(o) || usedSaved.has(s)) continue;
     usedOpen.add(o);
     usedSaved.add(s);
+    const date = copies[o.id];
+    if (date && created[s.guid] !== date) {
+      created[s.guid] = date;
+      inherited = true;
+    }
+    o.created = date ?? created[s.guid] ?? s.created;
   }
-  const closed = saved.filter(s => !usedSaved.has(s)).map(s => ({ ...s, ...editOf(s) }));
+  if (inherited) await chrome.storage.local.set({ created });
+  const closed = saved.filter(s => !usedSaved.has(s)).map(s => ({ ...s, created: created[s.guid] ?? s.created, ...editOf(s) }));
   return [...open, ...closed.filter(g => !g.deleted && g.tabs.length)];
 }
 
 // Opens the pages as a new group. Extensions cannot open the saved original.
-export async function openPages({ title, color, tabs }, windowId) {
+export async function openPages({ title, color, tabs, created: date }, windowId) {
   const ids = [];
   let failed = 0;
   for (const t of tabs) {
@@ -84,6 +97,10 @@ export async function openPages({ title, color, tabs }, windowId) {
   }
   if (ids.length) {
     const groupId = await chrome.tabs.group({ tabIds: ids, createProperties: { windowId } });
+    if (date) {
+      const { copies = {} } = await chrome.storage.session.get('copies');
+      await chrome.storage.session.set({ copies: { ...copies, [groupId]: date } });
+    }
     await chrome.tabGroups.update(groupId, { title, color });
   }
   if (failed) throw new Error(`Chrome could not open ${failed} of the pages in this group.`);
