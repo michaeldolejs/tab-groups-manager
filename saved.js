@@ -1,0 +1,99 @@
+// Chrome does not let extensions see its saved groups while they are closed.
+// A small native helper (see helper/) reads them from this Mac's Chrome profile.
+const HOST = 'com.michaeldolejs.tab_groups_manager';
+const signature = g => g.tabs.map(t => t.url).join('\n');
+
+let saved = [];
+let state = 'loading';   // loading, ok, missing or error
+let error = '';
+export const status = () => ({ state, error });
+
+// A random token lets the helper find the profile this extension runs in.
+async function profileToken() {
+  const { profileToken } = await chrome.storage.local.get('profileToken');
+  if (profileToken) return profileToken;
+  const token = crypto.randomUUID();
+  await chrome.storage.local.set({ profileToken: token });
+  return token;
+}
+
+export async function loadSaved() {
+  const token = await profileToken();
+  await new Promise(resolve => {
+    const found = [];
+    const finish = (s, text = '') => { state = s; error = text; port.disconnect(); resolve(); };
+    const port = chrome.runtime.connectNative(HOST);
+    port.onMessage.addListener(m => {
+      if (m.group) found.push(m.group);
+      else if (m.done) { saved = found.filter(g => g.tabs.length); finish('ok'); }
+      else finish('error', m.error);
+    });
+    port.onDisconnect.addListener(() => {
+      const text = chrome.runtime.lastError?.message ?? 'The helper stopped unexpectedly.';
+      finish(/not found/i.test(text) ? 'missing' : 'error', text);
+    });
+    port.postMessage({ token });
+  });
+}
+
+// Hidden groups: the ones hidden by hand, and originals replaced by a reopened
+// copy. They show up again as soon as their pages change.
+const hiddenMap = async () => (await chrome.storage.local.get('hidden')).hidden ?? {};
+export async function hide(group) {
+  await chrome.storage.local.set({ hidden: { ...await hiddenMap(), [group.guid]: signature(group) } });
+}
+export async function unhide(group) {
+  const { [group.guid]: _, ...rest } = await hiddenMap();
+  await chrome.storage.local.set({ hidden: rest });
+}
+
+// Saved groups that are not open right now. Chrome gives no shared id, so open
+// groups are paired with saved ones by their pages and name, best match first.
+export async function closedGroups(openGroups) {
+  const hidden = await hiddenMap();
+  const isHidden = g => hidden[g.guid] === signature(g);
+  const pairs = [];
+  for (const o of openGroups) {
+    for (const s of saved) {
+      const urls = new Set(o.urls);
+      const pages = s.tabs.filter(t => urls.has(t.url)).length / Math.max(o.urls.length, s.tabs.length);
+      const name = !!o.title && o.title === s.title;
+      if (pages < 0.5 && !name) continue;
+      pairs.push({ o, s, score: pages * 2 + name + (o.color === s.color) / 4 - isHidden(s) / 8 });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+  const usedOpen = new Set(), usedSaved = new Set();
+  for (const { o, s } of pairs) {
+    if (usedOpen.has(o) || usedSaved.has(s)) continue;
+    usedOpen.add(o);
+    usedSaved.add(s);
+  }
+  return saved.filter(s => !usedSaved.has(s)).map(s => ({ ...s, hidden: isHidden(s) }));
+}
+
+// Opens a copy: extensions cannot open the saved original itself.
+export async function reopenGroup(group, windowId) {
+  const ids = [];
+  let failed = 0;
+  for (const t of group.tabs) {
+    try { ids.push((await chrome.tabs.create({ windowId, url: t.url, active: false })).id); }
+    catch { failed++; }
+  }
+  if (ids.length) {
+    const groupId = await chrome.tabs.group({ tabIds: ids, createProperties: { windowId } });
+    await chrome.tabGroups.update(groupId, { title: group.title, color: group.color });
+  }
+  // The original stays listed when Chrome refused to open some of its pages.
+  if (failed) throw new Error(`Chrome could not open ${failed} of the pages in this group.`);
+  await hide(group);
+}
+
+// Closing tabs one by one would strip Chrome's saved copy down to its last tab.
+// Closing a whole window keeps the saved group complete.
+export async function closeGroup(group) {
+  const w = await chrome.windows.create({ focused: false, url: 'about:blank' });
+  try { await chrome.tabGroups.move(group.id, { windowId: w.id, index: -1 }); }
+  catch (e) { await chrome.windows.remove(w.id); throw e; }
+  await chrome.windows.remove(w.id);
+}

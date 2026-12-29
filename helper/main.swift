@@ -1,0 +1,90 @@
+// Native messaging helper: lists the tab groups Chrome has saved on this Mac.
+// Chrome starts it on request. It only reads, only saved tab groups, only from
+// the profile that asked, and only answers this extension.
+import Foundation
+
+struct Tab { let group: String, position: Int, url: String, title: String }
+struct Group { let guid: String, title: String, color: Int }
+let colors = ["grey", "grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
+
+/// Protobuf fields by number: numbers for varints, bytes for everything nested.
+func fields(_ data: Bytes) throws -> (numbers: [Int: Int], bytes: [Int: Bytes]) {
+  var c = Cursor(data), numbers: [Int: Int] = [:], bytes: [Int: Bytes] = [:]
+  while !c.done {
+    let tag = try c.varint()
+    switch tag & 7 {
+    case 0: numbers[tag >> 3] = try c.varint()
+    case 1: _ = try c.take(8)
+    case 2: bytes[tag >> 3] = try c.string()
+    case 5: _ = try c.take(4)
+    default: throw DBError.corrupt("protobuf")
+    }
+  }
+  return (numbers, bytes)
+}
+func text(_ b: Bytes?) -> String { String(decoding: b ?? [], as: UTF8.self) }
+
+func savedGroups(_ profile: URL) throws -> [[String: Any]] {
+  var groups: [(Int, Group)] = [], tabs: [Tab] = []
+  let entries = try LevelDB.read(profile.appendingPathComponent("Sync Data/LevelDB"), prefix: "saved_tab_group-dt-")
+  for value in entries.values {
+    guard let item = try? fields(value).bytes[2], let f = try? fields(item) else { continue }
+    if let raw = f.bytes[4], let g = try? fields(raw) {
+      let color = g.numbers[3] ?? 0
+      groups.append((g.numbers[1] ?? .max, Group(guid: text(f.bytes[1]), title: text(g.bytes[2]), color: colors.indices.contains(color) ? color : 0)))
+    } else if let raw = f.bytes[5], let t = try? fields(raw) {
+      tabs.append(Tab(group: text(t.bytes[1]), position: t.numbers[2] ?? .max, url: text(t.bytes[3]), title: text(t.bytes[4])))
+    }
+  }
+  let byGroup = Dictionary(grouping: tabs, by: \.group)
+  return groups.sorted { ($0.0, $0.1.guid) < ($1.0, $1.1.guid) }.map { _, g in
+    let own = (byGroup[g.guid] ?? []).sorted { ($0.position, $0.url) < ($1.position, $1.url) }
+    return ["guid": g.guid, "title": g.title, "color": colors[g.color], "tabs": own.map { ["url": $0.url, "title": $0.title] }]
+  }
+}
+
+/// The extension stores a random token; the profile holding it is the one asking.
+func findProfile(extensionID: String, token: String) -> URL? {
+  let fm = FileManager.default
+  let google = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Google")
+  var roots = ["Chrome", "Chrome Beta", "Chrome Dev", "Chrome Canary"].map { google.appendingPathComponent($0) }
+  if let custom = ProcessInfo.processInfo.environment["TGM_USER_DATA"] { roots = [URL(fileURLWithPath: custom)] }
+  let want = Bytes("\"\(token)\"".utf8)
+  for root in roots {
+    for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where name == "Default" || name.hasPrefix("Profile ") {
+      let profile = root.appendingPathComponent(name)
+      let store = profile.appendingPathComponent("Local Extension Settings/\(extensionID)")
+      guard let found = try? LevelDB.read(store, prefix: "profileToken") else { continue }
+      if found.values.contains(want) { return profile }
+    }
+  }
+  return nil
+}
+
+func send(_ message: [String: Any]) {
+  guard let body = try? JSONSerialization.data(withJSONObject: message), body.count < 1_000_000 else { return }
+  var size = UInt32(body.count).littleEndian
+  FileHandle.standardOutput.write(Data(bytes: &size, count: 4) + body)
+}
+
+func receive() -> [String: Any]? {
+  let input = FileHandle.standardInput
+  guard let head = try? input.read(upToCount: 4), head.count == 4 else { return nil }
+  let size = head.enumerated().reduce(0) { $0 | Int($1.element) << ($1.offset * 8) }
+  guard size < 65536, let body = try? input.read(upToCount: size) else { return nil }
+  return (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+}
+
+let origin = CommandLine.arguments.dropFirst().first ?? ""
+guard origin.hasPrefix("chrome-extension://"), let id = URL(string: origin)?.host,
+      id.count == 32, id.allSatisfy({ ("a"..."p").contains($0) }),
+      let token = receive()?["token"] as? String else { exit(1) }
+if let profile = findProfile(extensionID: id, token: token) {
+  do {
+    // One message per group: Chrome limits a single message to 1 MB.
+    for group in try savedGroups(profile) { send(["group": group]) }
+    send(["done": true])
+  } catch { send(["error": "Chrome's saved groups could not be read (\(error))."]) }
+} else {
+  send(["error": "The Chrome profile with this extension was not found."])
+}
