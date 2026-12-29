@@ -10,7 +10,7 @@ HOSTS="${1:-$HOME/Library/Application Support/Google/Chrome}/NativeMessagingHost
 
 if [ "$(uname -m)" != "arm64" ]; then echo "This helper needs a Mac with Apple Silicon."; exit 1; fi
 if ! head -c 1 "helper/Tab Groups Helper.app/Contents/Info.plist" >/dev/null 2>&1; then
-  echo "macOS does not let Terminal read this Dropbox folder, or the helper is not synced yet."
+  echo "Terminal cannot read this folder, or the helper app is missing from it."
   echo "Allow it in System Settings > Privacy & Security > Files and Folders > Terminal,"
   echo "then run Install.command again."
   exit 1

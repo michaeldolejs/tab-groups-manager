@@ -13,13 +13,44 @@ A Chrome extension that shows all your tab groups in one place and lets you mana
 
 ## Install
 
-1. `chrome://extensions` → turn on Developer mode → Load unpacked → select this folder.
-2. Double-click `Install.command`. It installs Tab Groups Helper, a small app that reads the saved groups, and opens it. Without it you see open groups only.
-3. macOS protects Chrome's data, so the helper needs your permission: System Settings → Privacy & Security → Files & Folders → Tab Groups Helper → Google Chrome. If it is not listed there, add the app under Full Disk Access.
+You need Google Chrome and a Mac with Apple Silicon and macOS 14 or newer. It takes about five minutes, once per Mac.
 
-Do this once on each Mac. Needs Apple Silicon and macOS 14 or newer.
+### 1. Download
 
-Keep Developer mode on, otherwise Chrome disables the extension. After that the extension updates itself: when the version in `manifest.json` changes on disk, it reloads within about a minute of use. When the helper changes, run `Install.command` again and allow the access again.
+Click **Code → Download ZIP** at the top of this page and unzip it. Move the folder somewhere it can stay, for example your Documents. Chrome runs the extension from this folder, so don't delete it later.
+
+### 2. Add the extension to Chrome
+
+1. Open `chrome://extensions`.
+2. Turn on **Developer mode** in the top right corner. Leave it on, otherwise Chrome disables the extension.
+3. Click **Load unpacked** and select the folder with `manifest.json` in it.
+4. Press `Cmd+Shift+K`. You now see the groups that are open.
+
+### 3. Install the helper
+
+Chrome does not let extensions see saved groups that are closed. A small app, Tab Groups Helper, reads them instead. If open groups are enough for you, skip the rest.
+
+1. Double-click `Install.command` in the folder. It copies Tab Groups Helper to the Applications folder in your home folder, tells Chrome where to find it, and opens it.
+2. If macOS refuses to open `Install.command` because it was downloaded from the internet, go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. The app is not notarized by Apple; its source code is in `helper/`.
+3. If the installer says that Terminal cannot read the folder, allow it under **Privacy & Security → Files & Folders → Terminal** and run it again.
+
+### 4. Allow access to Chrome's data
+
+macOS protects Chrome's data from other apps, so the helper needs your permission.
+
+1. Open **System Settings → Privacy & Security → Files & Folders**.
+2. Find **Tab Groups Helper**, expand it and turn on **Google Chrome**.
+3. Close Tab Groups Manager and open it again with `Cmd+Shift+K`. All your groups are there.
+
+If Tab Groups Helper is not in the list, open it once from the Applications folder in your home folder and look again. As a last resort you can add it under **Full Disk Access**, which is a much broader permission.
+
+## Update
+
+Replace the contents of the folder with the new version. The extension notices within about a minute of use and reloads itself. If the helper changed too, run `Install.command` again and repeat step 4, because macOS treats it as a new app. If the switch already looks on, turn it off and on again.
+
+## Uninstall
+
+Remove the extension at `chrome://extensions`, then delete Tab Groups Helper from the Applications folder in your home folder and `com.michaeldolejs.tab_groups_manager.json` from `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`.
 
 ## Good to know
 
