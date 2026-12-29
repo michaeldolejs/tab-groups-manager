@@ -3,9 +3,11 @@ import { el, plain, icon, tabCount } from './ui.js';
 import { allGroups, edit, openPages, closeGroup, status } from './saved.js';
 
 const COLORS = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
+const RAINBOW = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink', 'grey'];
 // Sort values; groups without one go last in either direction.
 const SORT = {
   name: e => e.title && plain(e.title),
+  color: e => RAINBOW.indexOf(e.color) + 1,   // same color keeps the user's own order
   created: e => e.created,
   used: e => e.used
 };

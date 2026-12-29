@@ -8,7 +8,7 @@ A Chrome extension that shows all your tab groups in one place and lets you mana
 - One list of all your groups: the open ones from every window and the ones Chrome has saved.
 - Open a group, close it and keep it, or delete it with all its tabs. Delete can be undone right away.
 - Drag a group by its handle to move it. Click its name to rename it, or the dot to change its color.
-- Sort by your own order, last used, created or name, in either direction.
+- Sort by your own order, last used, created, name or color, in either direction.
 - The arrow shows the tabs. Remove some, or drag them to another group.
 - Start typing to search groups and pages. Up and down select a group, `Enter` opens it, `Esc` goes back.
 

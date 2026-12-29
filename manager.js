@@ -19,17 +19,16 @@ let down = localStorage.getItem('down') !== 'false';
 sort.value = localStorage.getItem('sort') ?? 'own';
 if (!sort.value) sort.value = 'own';
 function showSorting() {
-  const [text, label] = sort.value === 'name'
-    ? (down ? ['↓', 'Z to A'] : ['↑', 'A to Z'])
-    : (down ? ['↓', 'Newest first'] : ['↑', 'Oldest first']);
-  direction.textContent = `${text} ${label}`;
+  const [normal, reversed] = { name: ['A to Z', 'Z to A'], color: ['Red first', 'Grey first'] }[sort.value]
+    ?? ['Oldest first', 'Newest first'];
+  direction.textContent = down ? `↓ ${reversed}` : `↑ ${normal}`;
   direction.title = 'Reverse the order';
   direction.hidden = sort.value === 'own';
   localStorage.setItem('sort', sort.value);
   localStorage.setItem('down', down);
 }
 sort.addEventListener('change', () => {
-  down = sort.value !== 'name';   // newest first, but names from A
+  down = !['name', 'color'].includes(sort.value);   // dates start with the newest
   showSorting();
   render();
 });
