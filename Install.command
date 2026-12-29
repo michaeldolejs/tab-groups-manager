@@ -9,6 +9,12 @@ APP="$HOME/Library/Application Support/Tab Groups Manager"
 HOSTS="${1:-$HOME/Library/Application Support/Google/Chrome}/NativeMessagingHosts"
 
 if [ "$(uname -m)" != "arm64" ]; then echo "This helper needs a Mac with Apple Silicon."; exit 1; fi
+if ! head -c 1 helper/tab-groups-helper >/dev/null 2>&1; then
+  echo "macOS does not let Terminal read this Dropbox folder, or the helper is not synced yet."
+  echo "Allow it in System Settings > Privacy & Security > Files and Folders > Terminal,"
+  echo "then run Install.command again."
+  exit 1
+fi
 mkdir -p "$APP" "$HOSTS"
 # Replace, never overwrite in place: the old copy may be running.
 cp helper/tab-groups-helper "$APP/helper.new"
