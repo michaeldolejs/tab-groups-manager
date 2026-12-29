@@ -36,30 +36,31 @@ export async function loadSaved() {
   });
 }
 
-// Hidden groups: the ones hidden by hand, and originals replaced by a reopened
-// copy. They show up again as soon as their pages change.
-const hiddenMap = async () => (await chrome.storage.local.get('hidden')).hidden ?? {};
-export async function hide(group) {
-  await chrome.storage.local.set({ hidden: { ...await hiddenMap(), [group.guid]: signature(group) } });
-}
-export async function unhide(group) {
-  const { [group.guid]: _, ...rest } = await hiddenMap();
-  await chrome.storage.local.set({ hidden: rest });
+// Extensions cannot change a closed saved group either, so changes to it are kept
+// here and applied when it is opened. A change is dropped once Chrome's own
+// version of the group gets different pages.
+const allEdits = async () => (await chrome.storage.local.get('edits')).edits ?? {};
+export async function edit(guid, change) {
+  const edits = await allEdits();
+  const base = signature(saved.find(g => g.guid === guid));
+  const old = edits[guid]?.base === base ? edits[guid] : {};
+  await chrome.storage.local.set({ edits: { ...edits, [guid]: { ...old, ...change, base } } });
 }
 
-// Saved groups that are not open right now. Chrome gives no shared id, so open
-// groups are paired with saved ones by their pages and name, best match first.
-export async function closedGroups(openGroups) {
-  const hidden = await hiddenMap();
-  const isHidden = g => hidden[g.guid] === signature(g);
+// One list of everything: open groups plus the saved ones that are not open.
+// Chrome gives no shared id, so open groups are paired with saved ones by their
+// pages and name, best match first.
+export async function allGroups(open) {
+  const edits = await allEdits();
+  const editOf = g => edits[g.guid]?.base === signature(g) ? edits[g.guid] : {};
   const pairs = [];
-  for (const o of openGroups) {
+  for (const o of open) {
+    const urls = new Set(o.tabs.map(t => t.url));
     for (const s of saved) {
-      const urls = new Set(o.urls);
-      const pages = s.tabs.filter(t => urls.has(t.url)).length / Math.max(o.urls.length, s.tabs.length);
+      const pages = s.tabs.filter(t => urls.has(t.url)).length / Math.max(o.tabs.length, s.tabs.length);
       const name = !!o.title && o.title === s.title;
       if (pages < 0.5 && !name) continue;
-      pairs.push({ o, s, score: pages * 2 + name + (o.color === s.color) / 4 - isHidden(s) / 8 });
+      pairs.push({ o, s, score: pages * 2 + name + (o.color === s.color) / 4 - !!editOf(s).deleted / 8 });
     }
   }
   pairs.sort((a, b) => b.score - a.score);
@@ -69,24 +70,24 @@ export async function closedGroups(openGroups) {
     usedOpen.add(o);
     usedSaved.add(s);
   }
-  return saved.filter(s => !usedSaved.has(s)).map(s => ({ ...s, hidden: isHidden(s) }));
+  const closed = saved.filter(s => !usedSaved.has(s)).map(s => ({ ...s, ...editOf(s) }));
+  return [...open, ...closed.filter(g => !g.deleted && g.tabs.length)];
 }
 
-// Opens a copy: extensions cannot open the saved original itself.
-export async function reopenGroup(group, windowId) {
+// Opens the pages as a new group. Extensions cannot open the saved original.
+export async function openPages({ title, color, tabs }, windowId) {
   const ids = [];
   let failed = 0;
-  for (const t of group.tabs) {
+  for (const t of tabs) {
     try { ids.push((await chrome.tabs.create({ windowId, url: t.url, active: false })).id); }
     catch { failed++; }
   }
   if (ids.length) {
     const groupId = await chrome.tabs.group({ tabIds: ids, createProperties: { windowId } });
-    await chrome.tabGroups.update(groupId, { title: group.title, color: group.color });
+    await chrome.tabGroups.update(groupId, { title, color });
   }
-  // The original stays listed when Chrome refused to open some of its pages.
   if (failed) throw new Error(`Chrome could not open ${failed} of the pages in this group.`);
-  await hide(group);
+  return ids;
 }
 
 // Closing tabs one by one would strip Chrome's saved copy down to its last tab.

@@ -5,28 +5,27 @@
 A Chrome extension that shows all your tab groups in one place and lets you manage them.
 
 - Open or close it with the toolbar icon or `Cmd+Shift+K` (change it at `chrome://extensions/shortcuts`).
-- Every open group, from all windows, is a compact card. Start typing to search groups and tabs. Click a tab to switch to it. `Esc` goes back.
-- Click a name to rename the group, click the dot to change its color.
-- Drag tabs between groups, out of a group, or onto the empty card to make a new group. `Cmd`-click picks several tabs to drag at once.
-- Drag a group by its handle to reorder it.
-- The ⋯ menu collapses, ungroups or closes a group, or moves it to this window.
-- "Close and keep for later" closes the tabs. The group moves to Closed groups, where you can open it again.
-- Closed groups lists every group Chrome has saved, not only the ones closed here. Hide the ones you don't want to see.
+- One list of all your groups: the open ones from every window and the ones Chrome has saved.
+- Open a group, close it and keep it, or delete it with all its tabs. Delete can be undone right away.
+- Drag a group by its handle to move it. Click its name to rename it, or the dot to change its color.
+- The arrow shows the tabs. Remove some, or drag them to another group.
+- Start typing to search groups and pages. Up and down select a group, `Enter` opens it, `Esc` goes back.
 
 ## Install
 
 1. `chrome://extensions` → turn on Developer mode → Load unpacked → select this folder.
-2. Double-click `Install.command`. It installs the small helper that reads closed groups. Without it you see open groups only.
+2. Double-click `Install.command`. It installs Tab Groups Helper, a small app that reads the saved groups, and opens it. Without it you see open groups only.
+3. macOS protects Chrome's data, so the helper needs your permission: System Settings → Privacy & Security → Files & Folders → Tab Groups Helper → Google Chrome. If it is not listed there, add the app under Full Disk Access.
 
-Do both once on each Mac. Needs Apple Silicon and macOS 14 or newer.
+Do this once on each Mac. Needs Apple Silicon and macOS 14 or newer.
 
-Keep Developer mode on, otherwise Chrome disables the extension. After that the extension updates itself: when the version in `manifest.json` changes on disk, it reloads within about a minute of use. When the helper changes, run `Install.command` again.
+Keep Developer mode on, otherwise Chrome disables the extension. After that the extension updates itself: when the version in `manifest.json` changes on disk, it reloads within about a minute of use. When the helper changes, run `Install.command` again and allow the access again.
 
 ## Good to know
 
 Chrome does not let extensions see closed saved groups. The helper reads them from Chrome's data on this Mac: only saved tab groups, only from the profile that asks, and it never changes anything. Nothing is sent anywhere. The storage format is internal to Chrome, so a Chrome update may break the list of closed groups; everything else keeps working.
 
-Extensions cannot open, rename or delete a closed saved group. Open therefore creates a copy, and the original is hidden here but stays in Chrome's own list of saved groups until you delete it there.
+Extensions cannot open, change or delete a saved group while it is closed. Changes to closed groups are therefore kept in this extension: opening such a group creates a copy with your changes, and a deleted one disappears from this list. Chrome's own list of saved groups keeps the original until you delete it there. Deleting an open group removes it from Chrome too.
 
 ## Build the helper
 

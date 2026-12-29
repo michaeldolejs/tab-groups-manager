@@ -1,16 +1,15 @@
-// The board: every tab group as a compact card.
+// The list of all tab groups, open and closed alike.
 import { el, plain, icon, tabCount } from './ui.js';
-import { closedGroups, closeGroup, reopenGroup, hide, unhide, status } from './saved.js';
+import { allGroups, edit, openPages, closeGroup, status } from './saved.js';
 
 const COLORS = ['grey', 'blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan', 'orange'];
-const NONE = chrome.tabGroups.TAB_GROUP_ID_NONE;
 const urlOf = t => t.url || t.pendingUrl || '';
 
-export function createBoard({ self, go, refresh, fail }) {
-  const picked = new Set();   // tab ids picked with Cmd-click, dragged together
-  let drag = null;            // { tabs: [id] } or { group }
+export function createBoard({ self, go, refresh, tell }) {
+  const expanded = new Set();   // keys of groups showing their tabs
+  let drag = null;              // { entry } or { entry, tab }
   let menuOpen = false;
-  let showHidden = false;
+  let entries = [];             // the whole list in its current order
 
   const menu = el('div', 'menu');
   menu.popover = 'auto';
@@ -20,12 +19,11 @@ export function createBoard({ self, go, refresh, fail }) {
   });
   document.body.append(menu);
 
-  // Runs a Chrome call, shows a failure and redraws either way.
+  // Runs a change, shows a failure and redraws either way.
   const act = async fn => {
-    try { await fn(); } catch (e) { fail(e.message); }
+    try { await fn(); } catch (e) { tell(e.message); }
     refresh();
   };
-
   // Same for moves between windows, which must not close the manager.
   const move = fn => act(async () => {
     await chrome.runtime.sendMessage({ hold: true });
@@ -34,43 +32,81 @@ export function createBoard({ self, go, refresh, fail }) {
       await chrome.runtime.sendMessage({ hold: false });
     }
   });
+  const button = (cls, text, label, fn) => {
+    const b = el('button', cls, text);
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.onclick = fn;
+    return b;
+  };
 
-  function openMenu(button, ...items) {
-    menu.replaceChildren(...items);
-    menu.showPopover();
-    const b = button.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(b.left, innerWidth - menu.offsetWidth - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(b.bottom + 4, innerHeight - menu.offsetHeight - 8))}px`;
-    (menu.querySelector('[aria-pressed=true]') ?? menu.querySelector('button'))?.focus();
+  // The order is this list's own, because closed groups have no place in the tab strip.
+  const loadOrder = async () => (await chrome.storage.local.get('order')).order ?? [];
+  const saveOrder = order => chrome.storage.local.set({ order });
+
+  // What can be done with a group. Closed ones are changed through edit().
+  const pages = e => e.tabs.map(({ url, title }) => ({ url, title }));
+  const update = async (e, change) => {
+    if (e.open) await chrome.tabGroups.update(e.id, change);
+    else await edit(e.guid, change);
+  };
+  const rename = async (e, title) => {
+    await update(e, { title });
+    const order = await loadOrder();
+    if (title && order.includes(e.key)) await saveOrder(order.map(k => k === e.key ? `t:${title}` : k));
+  };
+  async function openGroup(e) {
+    if (e.open) return go(e.tabs[0]);
+    await openPages(e, self.windowId);
+    await edit(e.guid, { deleted: true });   // the new copy takes its place
   }
-  const item = (text, fn, run = act) => {
-    const b = el('button', 'item', text);
-    b.onclick = () => { menu.hidePopover(); run(fn); };
-    return b;
-  };
-  // Needs a second click. Ungrouping first makes Chrome drop its saved copy too.
-  const deleteItem = ids => {
-    const b = el('button', 'item', `Delete group and close ${tabCount(ids.length)}`);
-    b.onclick = () => {
-      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Click again to delete'; return; }
-      menu.hidePopover();
-      act(async () => { await chrome.tabs.ungroup(ids); await chrome.tabs.remove(ids); });
-    };
-    return b;
-  };
-  const colorPicker = group => el('div', 'swatches', ...COLORS.map(color => {
-    const b = el('button', 'swatch');
-    b.dataset.color = color;
-    b.title = color;
-    b.setAttribute('aria-label', color);
-    b.setAttribute('aria-pressed', color === group.color);
-    b.onclick = () => { menu.hidePopover(); act(() => chrome.tabGroups.update(group.id, { color })); };
-    return b;
-  }));
+  async function remove(e) {
+    if (e.open) {
+      const ids = e.tabs.map(t => t.id);
+      await chrome.tabs.ungroup(ids);   // makes Chrome drop its saved copy too
+      await chrome.tabs.remove(ids);
+    } else await edit(e.guid, { deleted: true });
+    tell(`Deleted ${e.title || 'Unnamed group'}, ${tabCount(e.tabs.length)}.`, () => act(() => e.open
+      ? openPages({ ...e, tabs: pages(e) }, self.windowId)
+      : edit(e.guid, { deleted: false })));
+  }
+  async function removeTab(e, tab) {
+    if (e.open) return chrome.tabs.remove(tab.id);
+    await edit(e.guid, { tabs: pages({ tabs: e.tabs.filter(t => t !== tab) }) });
+  }
+  async function moveTab(from, tab, to) {
+    if (from.open && to.open) return chrome.tabs.group({ groupId: to.id, tabIds: [tab.id] });
+    if (to.open) {
+      const made = await chrome.tabs.create({ windowId: to.windowId, url: tab.url, active: false });
+      await chrome.tabs.group({ groupId: to.id, tabIds: [made.id] });
+    } else await edit(to.guid, { tabs: [...pages(to), { url: tab.url, title: tab.title }] });
+    await removeTab(from, tab);
+  }
+  // Dragging down lands after the target, dragging up lands before it.
+  async function moveGroup(e, target) {
+    const keys = entries.map(x => x.key);
+    const to = keys.indexOf(target.key);
+    keys.splice(keys.indexOf(e.key), 1);
+    keys.splice(to, 0, e.key);
+    await saveOrder(keys);
+    if (!e.open || !target.open || e.windowId !== target.windowId) return;
+    const at = target.tabs.map(t => t.index);
+    const down = e.tabs[0].index < at[0];
+    await chrome.tabGroups.move(e.id, { index: down ? Math.max(...at) - e.tabs.length + 1 : Math.min(...at) });
+  }
 
-  // Drop target; `accepts` decides what may land here, `drop` does the move.
-  function droppable(node, accepts, drop) {
-    const ok = () => drag && accepts(drag);
+  function draggable(node, what) {
+    node.draggable = true;
+    node.addEventListener('dragstart', e => {
+      e.stopPropagation();
+      drag = what;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', '');
+    });
+    node.addEventListener('dragend', () => { drag = null; refresh(); });
+  }
+  function droppable(node, entry) {
+    const ok = () => drag && drag.entry.key !== entry.key;
     node.addEventListener('dragover', e => {
       if (!ok()) return;
       e.preventDefault();
@@ -83,112 +119,72 @@ export function createBoard({ self, go, refresh, fail }) {
       e.preventDefault();
       const what = drag;
       drag = null;
-      picked.clear();
-      move(() => drop(what));
+      move(() => what.tab ? moveTab(what.entry, what.tab, entry) : moveGroup(what.entry, entry));
     });
-    return node;
-  }
-  function draggable(node, what) {
-    node.draggable = true;
-    node.addEventListener('dragstart', e => {
-      drag = what();
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', '');
-    });
-    node.addEventListener('dragend', () => { drag = null; refresh(); });
   }
 
-  function makeRow(tab) {
-    const title = tab.title || urlOf(tab);
-    const open = el('button', 'row-open', icon(urlOf(tab), 32), el('span', '', title));
-    open.title = `${title}\n${urlOf(tab)}`;
-    const close = el('button', 'row-close', '×');
-    close.setAttribute('aria-label', `Close ${title}`);
-    close.onclick = () => act(() => chrome.tabs.remove(tab.id));
-    const node = el('div', picked.has(tab.id) ? 'row picked' : 'row', open, close);
-    open.onclick = e => {
-      if (!e.metaKey && !e.ctrlKey) return go(tab);
-      if (!picked.delete(tab.id)) picked.add(tab.id);
-      node.classList.toggle('picked', picked.has(tab.id));
-    };
-    draggable(node, () => ({ tabs: picked.has(tab.id) ? [...picked] : [tab.id] }));
-    return { tab, node };
+  function pickColor(e, dot) {
+    menu.replaceChildren(el('div', 'swatches', ...COLORS.map(color => {
+      const b = button('swatch', '', color, () => { menu.hidePopover(); act(() => update(e, { color })); });
+      b.dataset.color = color;
+      b.setAttribute('aria-pressed', color === e.color);
+      return b;
+    })));
+    menu.showPopover();
+    const at = dot.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(at.bottom + 4, innerHeight - menu.offsetHeight - 8))}px`;
+    menu.querySelector('[aria-pressed=true]')?.focus();
   }
 
-  function nameField(group) {
+  function nameField(e) {
     const input = el('input', 'rename');
-    input.value = group.title || '';
+    input.value = e.title;
     input.placeholder = 'Unnamed group';
     input.setAttribute('aria-label', 'Group name');
     input.spellcheck = false;
-    input.addEventListener('change', () => act(() => chrome.tabGroups.update(group.id, { title: input.value.trim() })));
+    input.addEventListener('change', () => act(() => rename(e, input.value.trim())));
     input.addEventListener('blur', refresh);
-    input.addEventListener('keydown', e => {
-      if (e.isComposing) return;
-      e.stopPropagation();   // the page has its own shortcuts
-      if (e.key === 'Escape') { e.preventDefault(); input.value = group.title || ''; }
-      if (e.key === 'Enter' || e.key === 'Escape') input.blur();
+    input.addEventListener('keydown', k => {
+      if (k.isComposing) return;
+      k.stopPropagation();   // the page has its own shortcuts
+      if (k.key === 'Escape') { k.preventDefault(); input.value = e.title; }
+      if (k.key === 'Enter' || k.key === 'Escape') input.blur();
     });
     return input;
   }
 
-  // Dragging down lands after the target group, dragging up lands before it.
-  async function moveGroup(group, target) {
-    const tabs = await chrome.tabs.query({});
-    const own = tabs.filter(t => t.groupId === group.id);
-    const at = tabs.filter(t => t.groupId === target.id).map(t => t.index);
-    if (!own.length || !at.length) return;
-    const down = group.windowId === target.windowId && own[0].index < at[0];
-    await chrome.tabGroups.move(group.id, {
-      windowId: target.windowId,
-      index: down ? Math.max(...at) - own.length + 1 : Math.min(...at)
-    });
+  function tabRow(e, tab) {
+    const title = tab.title || tab.url;
+    const label = el('button', 'tab-open', icon(tab.url, 32), el('span', '', title));
+    label.title = `${title}\n${tab.url}`;
+    label.onclick = () => e.open ? go(tab) : act(() => chrome.tabs.create({ windowId: self.windowId, url: tab.url, active: false }));
+    const node = el('div', 'tab', label, button('remove', '×', `Remove ${title}`, () => act(() => removeTab(e, tab))));
+    draggable(node, { entry: e, tab });
+    return node;
   }
 
-  function groupCard(group, rows, tabs) {
-    const color = el('button', 'dot');
-    color.title = 'Change color';
-    color.setAttribute('aria-label', 'Change color');
-    color.onclick = () => openMenu(color, colorPicker(group));
-
-    const more = el('button', 'more', '⋯');
-    more.title = 'Group actions';
-    more.setAttribute('aria-label', 'Group actions');
-    const ids = tabs.map(t => t.id);
-    more.onclick = () => openMenu(more,
-      ...(tabs[0].incognito ? [] : [item('Close and keep for later', () => closeGroup(group), move)]),
-      item(group.collapsed ? 'Expand in tab strip' : 'Collapse in tab strip',
-        () => chrome.tabGroups.update(group.id, { collapsed: !group.collapsed })),
-      ...(group.windowId === self.windowId || tabs[0].incognito !== self.incognito ? [] : [item('Move to this window',
-        () => chrome.tabGroups.move(group.id, { windowId: self.windowId, index: -1 }), move)]),
-      item('Ungroup tabs', () => chrome.tabs.ungroup(ids)),
-      deleteItem(ids));
-
+  function groupRow(e, tabs, forceOpen) {
+    const show = forceOpen || expanded.has(e.key);
+    const toggle = button('toggle', show ? '▾' : '▸', show ? 'Hide tabs' : 'Show tabs', () => {
+      if (!expanded.delete(e.key)) expanded.add(e.key);
+      refresh();
+    });
+    toggle.setAttribute('aria-expanded', show);
+    const dot = button('dot', '', 'Change color', () => pickColor(e, dot));
     const grip = el('span', 'grip', '⠿');
-    grip.title = 'Drag to reorder';
-    draggable(grip, () => ({ group }));
-    const head = el('div', 'head', grip, color, nameField(group), el('span', 'number', String(tabs.length)), more);
-    const node = el('div', 'board-card', head, el('div', 'rows', ...rows));
-    if (group.windowId !== self.windowId) head.after(el('div', 'where', 'Other window'));
-    node.dataset.color = group.color;
-    return droppable(node, d => d.tabs || d.group.id !== group.id,
-      d => d.tabs ? chrome.tabs.group({ groupId: group.id, tabIds: d.tabs }) : moveGroup(d.group, group));
-  }
-
-  function closedCard(entry) {
-    const open = el('button', 'item', 'Open');
-    open.onclick = () => { open.disabled = true; act(() => reopenGroup(entry, self.windowId)); };
-    const toggle = el('button', 'item', entry.hidden ? 'Unhide' : 'Hide');
-    toggle.onclick = () => act(() => entry.hidden ? unhide(entry) : hide(entry));
-    const rows = entry.tabs.map(t => {
-      const row = el('div', 'row', el('div', 'row-open', icon(t.url, 32), el('span', '', t.title || t.url)));
-      row.title = t.url;
-      return row;
-    });
-    const node = el('div', 'board-card closed',
-      el('div', 'head', el('span', 'dot'), el('span', 'closed-name', entry.title || 'Unnamed group'), el('span', 'number', String(rows.length))),
-      el('div', 'rows', ...rows), el('div', 'actions', open, toggle));
-    node.dataset.color = entry.color;
+    grip.title = 'Drag to move';
+    const head = el('div', 'head', grip, toggle, dot, nameField(e),
+      el('span', 'number', `${tabCount(e.tabs.length)}${e.open ? ', open' : ''}`));
+    if (e.open && !e.incognito) head.append(button('action', 'Close', 'Close the tabs and keep the group', () => move(() => closeGroup(e))));
+    head.append(
+      button('action main', e.open ? 'Go to' : 'Open', e.open ? 'Switch to this group' : 'Open all tabs of this group', () => act(() => openGroup(e))),
+      button('action', 'Delete', 'Delete the group with its tabs', () => act(() => remove(e))));
+    draggable(grip, { entry: e });
+    const node = el('div', 'group-row', head);
+    if (show) node.append(el('div', 'tabs', ...tabs.map(t => tabRow(e, t))));
+    node.dataset.color = e.color;
+    droppable(node, e);
     return node;
   }
 
@@ -197,63 +193,41 @@ export function createBoard({ self, go, refresh, fail }) {
     busy: () => menuOpen || !!drag || !!document.activeElement?.closest?.('.rename'),
 
     async draw(all, groups, words) {
-      const closed = await closedGroups([...groups.values()].map(g => ({
-        title: g.title || '', color: g.color, urls: all.filter(t => t.groupId === g.id).map(urlOf)
-      })));
-      for (const id of picked) if (!all.some(t => t.id === id)) picked.delete(id);
-      const match = s => words.every(w => plain(s).includes(w));
-      const cards = [];
-      const nodes = [];
-
-      const byStrip = [...all].sort((a, b) =>
+      const strip = [...all].sort((a, b) =>
         (b.windowId === self.windowId) - (a.windowId === self.windowId) || a.windowId - b.windowId || a.index - b.index);
-      const rowsFor = (tabs, title) => {
-        const rows = tabs.filter(t => match(`${t.title} ${urlOf(t)} ${title}`)).map(makeRow);
-        cards.push(...rows);
-        return rows.map(r => r.node);
-      };
-      for (const id of new Set(byStrip.map(t => t.groupId))) {
-        const group = groups.get(id);
-        if (!group) continue;
-        const tabs = byStrip.filter(t => t.groupId === id);
-        const rows = rowsFor(tabs, group.title || '');
-        if (rows.length) nodes.push(groupCard(group, rows, tabs));
+      const open = [...new Set(strip.map(t => t.groupId))].filter(id => groups.has(id)).map(id => {
+        const g = groups.get(id);
+        const tabs = strip.filter(t => t.groupId === id);
+        return {
+          open: true, id, windowId: g.windowId, title: g.title || '', color: g.color, incognito: tabs[0].incognito,
+          tabs: tabs.map(t => ({ id: t.id, windowId: t.windowId, index: t.index, url: urlOf(t), title: t.title || '' }))
+        };
+      });
+      const list = await allGroups(open);
+      // Names survive reopening, ids don't; only repeated or missing names need an id.
+      const names = list.map(e => e.title);
+      for (const e of list) {
+        e.key = e.title && names.indexOf(e.title) === names.lastIndexOf(e.title) ? `t:${e.title}` : e.guid ?? `o:${e.id}`;
       }
+      const order = new Map((await loadOrder()).map((k, i) => [k, i]));
+      const place = e => order.get(e.key) ?? Infinity;
+      list.sort((a, b) => place(a) === place(b) ? 0 : place(a) - place(b));
+      entries = list;
 
-      const loose = byStrip.filter(t => !groups.has(t.groupId));
-      const rows = rowsFor(loose, '');
-      if (rows.length || !words.length) {
-        nodes.push(droppable(el('div', 'board-card loose',
-          el('div', 'head', el('span', 'closed-name', 'Not in a group'), el('span', 'number', String(loose.length))),
-          el('div', 'rows', ...rows)), d => d.tabs, d => chrome.tabs.ungroup(d.tabs)));
+      const cards = [];
+      for (const e of list) {
+        const hits = e.tabs.filter(t => words.every(w => plain(`${t.title} ${t.url} ${e.title}`).includes(w)));
+        if (words.length && !hits.length) continue;
+        // A search that matched the group's name does not need its tabs unfolded.
+        const byName = words.every(w => plain(e.title).includes(w));
+        cards.push({ key: e.key, open: () => act(() => openGroup(e)), node: groupRow(e, hits, words.length > 0 && !byName) });
       }
-      if (!words.length) {
-        nodes.push(droppable(el('div', 'board-card new', 'Drop tabs here to make a new group'), d => d.tabs, async d => {
-          const { windowId } = await chrome.tabs.get(d.tabs[0]);
-          await chrome.tabs.group({ tabIds: d.tabs, createProperties: { windowId } });
-        }));
-      }
-
-      const out = nodes.length ? [el('div', 'board', ...nodes)] : [];
-      const hidden = closed.filter(g => g.hidden).length;
-      const listed = closed.filter(g => (showHidden || !g.hidden) &&
-        match(`${g.title} ${g.tabs.map(t => `${t.title} ${t.url}`).join(' ')}`));
+      const out = cards.length ? [el('div', 'list', ...cards.map(c => c.node))] : [];
       const { state, error } = status();
-      if (listed.length || hidden || state !== 'ok') {
-        const title = el('h2', '', 'Closed groups');
-        if (hidden) {
-          const b = el('button', 'item', showHidden ? 'Leave out hidden' : `Show hidden (${hidden})`);
-          b.onclick = () => { showHidden = !showHidden; refresh(); };
-          title.append(b);
-        }
-        out.push(title);
-      }
-      if (state === 'missing') out.push(el('p', '', 'To see closed groups, run Install.command from the extension folder once on this Mac, then open this page again.'));
-      if (state === 'error') out.push(el('p', '', `Closed groups could not be loaded. ${error}`));
-      if (listed.length) out.push(el('div', 'board', ...listed.map(closedCard)));
-      if (!out.length) out.push(el('p', 'empty', 'No groups or tabs match your search.'));
-      const open = new Set(all.map(t => t.groupId).filter(id => id !== NONE)).size;
-      return { out, cards, summary: `${open} open${closed.length > hidden ? `, ${closed.length - hidden} closed` : ''}` };
+      if (state === 'missing') out.push(el('p', 'hint', 'Only open groups are listed. To see all of them, run Install.command from the extension folder once on this Mac, then open this page again.'));
+      if (state === 'error') out.push(el('p', 'hint', `Only open groups are listed. ${error}`));
+      if (!cards.length && state !== 'loading') out.unshift(el('p', 'empty', words.length ? 'No groups match your search.' : 'You have no tab groups.'));
+      return { out, cards, summary: `${list.length} ${list.length === 1 ? 'group' : 'groups'}` };
     }
   };
 }

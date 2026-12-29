@@ -12,8 +12,8 @@ const self = await chrome.tabs.getCurrent();
 // Opened next to a grouped tab, the manager can land inside that group.
 if (self.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) await chrome.tabs.ungroup(self.id).catch(() => {});
 
-let cards = [];        // visible tab rows in order
-let selected = null;   // selected tab id
+let cards = [];        // visible groups in order
+let selected = null;   // key of the selected group
 let timer;
 const refresh = () => { clearTimeout(timer); timer = setTimeout(render, 80); };
 
@@ -37,43 +37,46 @@ async function go(tab) {
   else chrome.tabs.remove(self.id).catch(() => {});
 }
 
-function select(id, scroll) {
-  selected = id;
-  for (const c of cards) c.node.classList.toggle('selected', c.tab.id === id);
-  if (scroll) cards.find(c => c.tab.id === id)?.node.scrollIntoView({ block: 'nearest' });
+function select(key, scroll) {
+  selected = key;
+  for (const c of cards) c.node.classList.toggle('selected', c.key === key);
+  if (scroll) cards.find(c => c.key === key)?.node.scrollIntoView({ block: 'nearest' });
 }
 
-const board = createBoard({
-  self, go, refresh,
-  fail: text => { notice.textContent = text; notice.hidden = false; }
-});
+function tell(text, undo) {
+  notice.replaceChildren(text);
+  if (undo) {
+    const b = document.createElement('button');
+    b.textContent = 'Undo';
+    b.onclick = () => { notice.hidden = true; undo(); };
+    notice.append(b);
+  }
+  notice.hidden = false;
+}
+
+const board = createBoard({ self, go, refresh, tell });
 
 let version = 0;
 async function render() {
   if (board.busy()) return;   // the board asks for a refresh when it is done
   const mine = ++version;
-  const tabs = (await chrome.tabs.query({})).filter(t => !(t.url || t.pendingUrl || '').startsWith(PAGE));
+  // Groups first: a group created in between then still comes with its tabs.
   const groups = new Map((await chrome.tabGroups.query({})).map(g => [g.id, g]));
+  const tabs = (await chrome.tabs.query({})).filter(t => !(t.url || t.pendingUrl || '').startsWith(PAGE));
   const words = plain(q.value).split(/\s+/).filter(Boolean);
   const view = await board.draw(tabs, groups, words);
   if (mine !== version || board.busy()) return;   // a newer render has started
   cards = view.cards;
   main.replaceChildren(...view.out);
   count.textContent = view.summary;
-  if (!cards.some(c => c.tab.id === selected)) selected = words.length ? cards[0]?.tab.id : null;
+  if (!cards.some(c => c.key === selected)) selected = words.length ? cards[0]?.key : null;
   select(selected);
 }
 
-// Up and down go through the tabs in order, left and right jump between groups.
-function move(key) {
-  const i = cards.findIndex(c => c.tab.id === selected);
-  if (i < 0) return cards[0] && select(cards[0].tab.id, true);
-  const step = key === 'ArrowDown' || key === 'ArrowRight' ? 1 : -1;
-  let n = i + step;
-  if (key === 'ArrowLeft' || key === 'ArrowRight') {
-    while (cards[n]?.tab.groupId === cards[i].tab.groupId) n += step;
-  }
-  if (cards[n]) select(cards[n].tab.id, true);
+function move(step) {
+  const i = cards.findIndex(c => c.key === selected);
+  const next = i < 0 ? cards[0] : cards[i + step];
+  if (next) select(next.key, true);
 }
 
 q.addEventListener('input', () => { selected = null; render(); });
@@ -82,13 +85,11 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     e.preventDefault();
     if (q.value) { q.value = ''; selected = null; render(); } else leave();
-  } else if (e.key.startsWith('Arrow') && !e.metaKey && !e.altKey && !e.shiftKey) {
-    if (q.value && document.activeElement === q && /Left|Right/.test(e.key)) return;
+  } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     e.preventDefault();
-    move(e.key);
+    move(e.key === 'ArrowDown' ? 1 : -1);
   } else if (e.key === 'Enter' && !e.target.closest('button')) {
-    const c = cards.find(c => c.tab.id === selected);
-    if (c) go(c.tab);
+    cards.find(c => c.key === selected)?.open();
   } else if (e.key.length === 1 && e.key !== ' ' && !e.metaKey && !e.ctrlKey) q.focus();
 });
 

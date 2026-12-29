@@ -1,7 +1,8 @@
-// Native messaging helper: lists the tab groups Chrome has saved on this Mac.
+// Tab Groups Helper has two modes. Opened by the user, it asks macOS for access to
+// Chrome's data. Started by Chrome, it is a native messaging helper: lists the tab groups Chrome has saved on this Mac.
 // Chrome starts it on request. It only reads, only saved tab groups, only from
 // the profile that asked, and only answers this extension.
-import Foundation
+import AppKit
 
 struct Tab { let group: String, position: Int, url: String, title: String }
 struct Group { let guid: String, title: String, color: Int }
@@ -75,6 +76,34 @@ func receive() -> [String: Any]? {
   return (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
 }
 
+let chromeData = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Google/Chrome")
+func canRead() -> Bool { (try? FileManager.default.contentsOfDirectory(atPath: chromeData.path)) != nil }
+
+func askForAccess() {
+  let app = NSApplication.shared
+  app.setActivationPolicy(.regular)
+  app.activate()
+  let alert = NSAlert()
+  // Reading the folder is what makes macOS ask or add this app to its list.
+  if canRead() {
+    alert.messageText = "Tab Groups Helper is ready"
+    alert.informativeText = "Open Tab Groups Manager in Chrome again to see all your groups."
+    alert.runModal()
+    return
+  }
+  alert.messageText = "Allow access to Chrome's data"
+  alert.informativeText = "macOS blocks this helper from reading the tab groups saved in Chrome.\n\nIn System Settings > Privacy & Security > Files & Folders, turn on Google Chrome under Tab Groups Helper. If it is not listed there, add the app under Full Disk Access instead.\n\nThe helper only reads saved tab groups and sends nothing anywhere."
+  alert.addButton(withTitle: "Open System Settings")
+  alert.addButton(withTitle: "Cancel")
+  if alert.runModal() == .alertFirstButtonReturn {
+    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+  }
+}
+if !CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("chrome-extension://") }) {
+  askForAccess()
+  exit(0)
+}
+
 let origin = CommandLine.arguments.dropFirst().first ?? ""
 guard origin.hasPrefix("chrome-extension://"), let id = URL(string: origin)?.host,
       id.count == 32, id.allSatisfy({ ("a"..."p").contains($0) }),
@@ -86,5 +115,7 @@ if let profile = findProfile(extensionID: id, token: token) {
     send(["done": true])
   } catch { send(["error": "Chrome's saved groups could not be read (\(error))."]) }
 } else {
-  send(["error": "The Chrome profile with this extension was not found."])
+  let custom = ProcessInfo.processInfo.environment["TGM_USER_DATA"] != nil
+  send(["error": custom || canRead() ? "The Chrome profile with this extension was not found."
+    : "macOS blocks access to the groups saved in Chrome. Open Tab Groups Helper in your Applications folder and follow the steps."])
 }
