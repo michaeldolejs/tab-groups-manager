@@ -16,10 +16,19 @@ if ! head -c 1 "helper/Tab Groups Helper.app/Contents/Info.plist" >/dev/null 2>&
   exit 1
 fi
 mkdir -p "$HOME/Applications" "$HOSTS"
+version() { codesign -dvvv "$APP" 2>&1 | sed -n "s/^CDHash=//p"; }
+BEFORE="$(version || true)"
 rm -rf "$APP"
 ditto --norsrc --noextattr "helper/Tab Groups Helper.app" "$APP"
 xattr -cr "$APP"                     # strip Dropbox attributes
 codesign --force -s - "$APP" 2>/dev/null
+# macOS ties the permission to the exact build. After an update the old entry only
+# blocks the new one, so drop it and let macOS ask again. Affects this app only.
+if [ -z "$1" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "$(version)" ]; then
+  for service in SystemPolicyAppDataDetailed SystemPolicyAppData; do
+    tccutil reset "$service" com.michaeldolejs.tab-groups-helper >/dev/null 2>&1 || true
+  done
+fi
 cat > "$HOSTS/$NAME.json" <<JSON
 {
   "name": "$NAME",

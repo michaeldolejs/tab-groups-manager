@@ -46,7 +46,7 @@ If Tab Groups Helper is not in the list, open it once from the Applications fold
 
 ## Update
 
-Replace the contents of the folder with the new version. The extension notices within about a minute of use and reloads itself. If the helper changed too, run `Install.command` again and repeat step 4, because macOS treats it as a new app. If the switch already looks on, turn it off and on again.
+Replace the contents of the folder with the new version. The extension notices within about a minute of use and reloads itself. If the helper changed too, run `Install.command` again and repeat step 4, because macOS treats it as a new app.
 
 ## Uninstall
 
